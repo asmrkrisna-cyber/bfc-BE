@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import pool from '../config/database';
+import { logger } from '../utils/logger';
 
 export interface ChatHistoryItem {
   role: 'user' | 'model';
@@ -115,8 +116,10 @@ export const getBaristaRecommendations = async (): Promise<ProductItem[]> => {
  */
 export const chatWithBarista = async (
   message: string,
-  history: ChatHistoryItem[] = []
+  history: ChatHistoryItem[] = [],
+  customerId: number | null = null
 ): Promise<ChatResponse> => {
+  const startedAt = Date.now();
   const products = await getActiveProducts();
 
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -152,21 +155,31 @@ ${productCatalogText}
 
   // Fallback handler jika GEMINI_API_KEY belum diset
   if (!apiKey) {
-    console.warn('⚠️ GEMINI_API_KEY belum dikonfigurasi di file .env. Menggunakan response fallback berbasis katalog.');
-    return generateLocalFallback(message, products);
+    logger.warn('GEMINI_API_KEY belum dikonfigurasi. Menggunakan response fallback berbasis katalog.');
+    const fallback = generateLocalFallback(message, products);
+    await saveAiChatLog({
+      customerId,
+      userMessage: message,
+      modelUsed: 'local-fallback-no-key',
+      replyPreview: fallback.reply,
+      recommendedCount: fallback.recommendedProducts.length,
+      isFallback: true,
+      durationMs: Date.now() - startedAt,
+    });
+    return fallback;
   }
 
   try {
     const ai = new GoogleGenAI({ apiKey });
 
-    // Format riwayat chat
+    // Format riwayat chat (maksimal 12 percakapan terakhir agar hemat token)
     const contents: any[] = [];
     if (history && Array.isArray(history)) {
-      for (const h of history) {
+      for (const h of history.slice(-12)) {
         if (h.text && h.text.trim()) {
           contents.push({
             role: h.role === 'model' ? 'model' : 'user',
-            parts: [{ text: h.text.trim() }],
+            parts: [{ text: h.text.trim().slice(0, 1000) }],
           });
         }
       }
@@ -175,7 +188,7 @@ ${productCatalogText}
     // Tambahkan pesan user saat ini
     contents.push({
       role: 'user',
-      parts: [{ text: message.trim() }],
+      parts: [{ text: message.trim().slice(0, 500) }],
     });
 
     const modelsToTry = [
@@ -187,36 +200,61 @@ ${productCatalogText}
     ];
     let lastError: any = null;
     let rawText = '';
+    let usedModel = modelsToTry[0];
 
-    for (const modelName of modelsToTry) {
+    const callWithTimeout = async (modelName: string) => {
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
       try {
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-          },
-        });
-
-        if (response && response.text && response.text.trim()) {
-          rawText = response.text.trim();
-          break;
-        }
-      } catch (err: any) {
-        lastError = err;
-        console.warn(`Model ${modelName} kendala (${err.status || err.message?.slice(0, 80)}), mencoba model berikutnya...`);
+        return await Promise.race([
+          ai.models.generateContent({
+            model: modelName,
+            contents,
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              maxOutputTokens: 600,
+            },
+          }),
+          new Promise<never>((_, reject) => {
+            timeoutHandle = setTimeout(() => reject(new Error(`Timeout 12s memanggil ${modelName}`)), 12000);
+          }),
+        ]);
+      } finally {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
       }
+    };
+
+    for (let i = 0; i < modelsToTry.length; i++) {
+      const modelName = modelsToTry[i];
+      const maxAttempts = i === 0 ? 2 : 1; // 1 retry terbatas pada model utama
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const response = await callWithTimeout(modelName);
+          if (response && response.text && response.text.trim()) {
+            rawText = response.text.trim();
+            usedModel = modelName;
+            break;
+          }
+        } catch (err: any) {
+          lastError = err;
+          logger.warn(
+            { model: modelName, attempt, status: err?.status },
+            'Gemini model attempt failed'
+          );
+        }
+      }
+      if (rawText) break;
     }
 
     if (!rawText) {
       throw lastError || new Error('Semua model AI sedang mengalami lonjakan trafik.');
     }
+
     let parsed: any;
     try {
       parsed = JSON.parse(rawText);
-    } catch (parseErr) {
-      console.error('Gagal parse JSON Gemini structured output:', rawText);
+    } catch {
+      logger.warn('Gagal parse JSON Gemini structured output, fallback ke teks biasa');
       parsed = { reply: rawText, recommended_product_ids: [] };
     }
 
@@ -225,19 +263,67 @@ ${productCatalogText}
       ? parsed.recommended_product_ids.map((id: any) => Number(id))
       : [];
 
-    // Cocokkan ID dengan data produk asli MySQL
+    // Cocokkan ID dengan data produk asli MySQL (cegah halusinasi menu fiktif)
     const matchedProducts = products.filter((p) => recommendedIds.includes(p.id));
+
+    await saveAiChatLog({
+      customerId,
+      userMessage: message,
+      modelUsed: usedModel,
+      replyPreview: reply,
+      recommendedCount: matchedProducts.length,
+      isFallback: false,
+      durationMs: Date.now() - startedAt,
+    });
 
     return {
       reply,
       recommendedProducts: matchedProducts,
     };
   } catch (err: any) {
-    console.error('Gemini API Error:', err.message || err);
-    // Jika terjadi error kuota / koneksi, gunakan fallback cerdas dari katalog
-    return generateLocalFallback(message, products);
+    logger.error({ message: err?.message }, 'Gemini API Error, beralih ke fallback lokal');
+    const fallback = generateLocalFallback(message, products);
+    await saveAiChatLog({
+      customerId,
+      userMessage: message,
+      modelUsed: 'local-fallback-error',
+      replyPreview: fallback.reply,
+      recommendedCount: fallback.recommendedProducts.length,
+      isFallback: true,
+      durationMs: Date.now() - startedAt,
+    });
+    return fallback;
   }
 };
+
+async function saveAiChatLog(entry: {
+  customerId: number | null;
+  userMessage: string;
+  modelUsed: string;
+  replyPreview: string;
+  recommendedCount: number;
+  isFallback: boolean;
+  durationMs: number;
+}): Promise<void> {
+  try {
+    await pool.query(
+      `INSERT INTO ai_chat_logs
+         (customer_id, user_message, model_used, reply_preview, recommended_count, is_fallback, duration_ms, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+      [
+        entry.customerId,
+        entry.userMessage.trim().slice(0, 500),
+        entry.modelUsed.slice(0, 80),
+        entry.replyPreview.trim().slice(0, 500),
+        entry.recommendedCount,
+        entry.isFallback ? 1 : 0,
+        entry.durationMs,
+      ]
+    );
+  } catch {
+    // Jangan gagalkan respons chat bila tabel log belum siap
+  }
+}
 
 /**
  * Helper fallback cerdas jika API key kosong atau network offline.

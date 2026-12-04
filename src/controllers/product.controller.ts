@@ -1,149 +1,206 @@
 import { Request, Response } from 'express';
 import pool from '../config/database';
 import { getUserFavoriteProductIds } from '../services/favorite.service';
+import { asyncHandler, createHttpError } from '../middlewares/error.middleware';
 
-// 1. Ambil Semua Produk (POS & Optional Customer Favorite flag)
-export const getProducts = async (req: Request, res: Response): Promise<any> => {
-  try {
-    const [rows]: any = await pool.query('SELECT * FROM products ORDER BY id DESC');
-    const favoriteIds = req.customer?.id
-      ? await getUserFavoriteProductIds(req.customer.id)
-      : new Set<number>();
+function mapProductRow(p: any, favoriteIds: Set<number>) {
+  const isFav = favoriteIds.has(Number(p.id));
+  return {
+    id: p.id.toString(),
+    name: p.name,
+    category: p.category || 'Espresso Based',
+    subcategory: p.subcategory || null,
+    price: Number(p.price) || 0,
+    description: p.description || '',
+    image: p.image || '',
+    isAvailable: p.is_available === 0 ? false : true,
+    isFavorite: isFav,
+    is_favorite: isFav,
+  };
+}
 
-    const mapped = rows.map((p: any) => {
-      const isFav = favoriteIds.has(Number(p.id));
-      return {
-        id: p.id.toString(),
-        name: p.name,
-        category: p.category || 'Espresso Based',
-        subcategory: p.subcategory || null,
-        price: Number(p.price) || 0,
-        description: p.description || '',
-        image: p.image || '',
-        isAvailable: p.is_available === 0 ? false : true,
-        isFavorite: isFav,
-        is_favorite: isFav,
-      };
-    });
-    return res.json(mapped);
-  } catch (error: any) {
-    console.error('Error getProducts:', error);
-    return res.status(500).json({ message: 'Gagal mengambil data produk', error: error.message });
+// 1. Ambil Semua Produk (Mendukung DB Pagination, Search, & Category Filter)
+export const getProducts = asyncHandler(async (req: Request, res: Response) => {
+  const { page, limit, search, category, envelope } = req.query;
+
+  let whereClause = ' WHERE 1=1';
+  const params: any[] = [];
+
+  if (category && String(category).trim() !== '' && String(category) !== 'Semua') {
+    whereClause += ' AND category = ?';
+    params.push(String(category).trim());
   }
-};
 
-// 2. Tambah Produk Baru
-export const createProduct = async (req: Request, res: Response): Promise<any> => {
-  try {
-    const { name, category, price, description, image } = req.body;
-    if (!name || price === undefined) {
-      return res.status(400).json({ message: 'Nama dan harga produk wajib diisi' });
-    }
+  if (search && String(search).trim() !== '') {
+    whereClause += ' AND (LOWER(name) LIKE LOWER(?) OR LOWER(description) LIKE LOWER(?))';
+    const term = `%${String(search).trim()}%`;
+    params.push(term, term);
+  }
 
-    if (/\d/.test(name)) {
-      return res.status(400).json({ message: 'Nama produk hanya boleh berupa huruf (tidak boleh mengandung angka)' });
-    }
+  const favoriteIds = req.customer?.id
+    ? await getUserFavoriteProductIds(req.customer.id)
+    : new Set<number>();
 
-    if (isNaN(Number(price)) || Number(price) <= 0) {
-      return res.status(400).json({ message: 'Harga produk harus berupa angka lebih dari 0' });
-    }
+  const hasPagination = page !== undefined || limit !== undefined;
 
-    const [result]: any = await pool.query(
-      `INSERT INTO products (name, category, price, description, image, is_available, created_at)
-       VALUES (?, ?, ?, ?, ?, 1, NOW())`,
-      [name, category || 'Espresso Based', Number(price), description || '', image || '']
+  if (hasPagination) {
+    const pageNum = Math.max(1, Number(page) || 1);
+    const limitNum = Math.min(100, Math.max(1, Number(limit) || 12));
+    const offset = (pageNum - 1) * limitNum;
+
+    const [countRows]: any = await pool.query(
+      `SELECT COUNT(*) AS total FROM products${whereClause}`,
+      params
+    );
+    const total = Number(countRows[0]?.total) || 0;
+
+    const [rows]: any = await pool.query(
+      `SELECT * FROM products${whereClause} ORDER BY id DESC LIMIT ? OFFSET ?`,
+      [...params, limitNum, offset]
     );
 
-    return res.status(201).json({
+    const [catRows]: any = await pool.query(
+      `SELECT COALESCE(category, 'Espresso Based') AS category, COUNT(*) AS count
+       FROM products
+       GROUP BY COALESCE(category, 'Espresso Based')`
+    );
+
+    const mapped = rows.map((p: any) => mapProductRow(p, favoriteIds));
+
+    return res.json({
       success: true,
-      message: 'Produk berhasil ditambahkan',
-      product: {
-        id: result.insertId.toString(),
-        name,
-        category: category || 'Espresso Based',
-        price: Number(price),
-        description: description || '',
-        isAvailable: true,
+      data: mapped,
+      meta: {
+        page: pageNum,
+        limit: limitNum,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limitNum)),
+        categoryCounts: catRows.reduce(
+          (acc: Record<string, number>, row: any) => {
+            acc[row.category] = Number(row.count) || 0;
+            acc.Semua = (acc.Semua || 0) + (Number(row.count) || 0);
+            return acc;
+          },
+          { Semua: 0 }
+        ),
       },
     });
-  } catch (error: any) {
-    console.error('Error createProduct:', error);
-    return res.status(500).json({ message: 'Gagal menambahkan produk', error: error.message });
   }
-};
+
+  const [rows]: any = await pool.query(
+    `SELECT * FROM products${whereClause} ORDER BY id DESC`,
+    params
+  );
+  const mapped = rows.map((p: any) => mapProductRow(p, favoriteIds));
+
+  if (envelope === 'true') {
+    return res.json({ success: true, data: mapped });
+  }
+  return res.json(mapped);
+});
+
+// 2. Tambah Produk Baru
+export const createProduct = asyncHandler(async (req: Request, res: Response) => {
+  const { name, category, price, description, image } = req.body;
+
+  const [result]: any = await pool.query(
+    `INSERT INTO products (name, category, price, description, image, is_available, created_at)
+     VALUES (?, ?, ?, ?, ?, 1, NOW())`,
+    [name, category || 'Espresso Based', Number(price), description || '', image || '']
+  );
+
+  const product = {
+    id: result.insertId.toString(),
+    name,
+    category: category || 'Espresso Based',
+    price: Number(price),
+    description: description || '',
+    image: image || '',
+    isAvailable: true,
+  };
+
+  return res.status(201).json({
+    success: true,
+    message: 'Produk berhasil ditambahkan',
+    data: product,
+    product,
+  });
+});
 
 // 3. Edit / Update Produk
-export const updateProduct = async (req: Request, res: Response): Promise<any> => {
-  try {
-    const { id } = req.params;
-    const { name, category, price, description, isAvailable } = req.body;
+export const updateProduct = asyncHandler(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { name, category, price, description, image, isAvailable } = req.body;
 
-    if (name && /\d/.test(name)) {
-      return res.status(400).json({ message: 'Nama produk hanya boleh berupa huruf (tidak boleh mengandung angka)' });
-    }
-
-    if (price !== undefined && (isNaN(Number(price)) || Number(price) <= 0)) {
-      return res.status(400).json({ message: 'Harga produk harus berupa angka lebih dari 0' });
-    }
-
-    await pool.query(
-      `UPDATE products 
-       SET name = ?, category = ?, price = ?, description = ?, is_available = ?
-       WHERE id = ?`,
-      [
-        name,
-        category,
-        Number(price),
-        description || '',
-        isAvailable !== false ? 1 : 0,
-        id,
-      ]
-    );
-
-    return res.json({
-      success: true,
-      message: 'Produk berhasil diperbarui',
-    });
-  } catch (error: any) {
-    console.error('Error updateProduct:', error);
-    return res.status(500).json({ message: 'Gagal memperbarui produk', error: error.message });
+  const [existingRows]: any = await pool.query('SELECT * FROM products WHERE id = ? LIMIT 1', [id]);
+  if (!existingRows || existingRows.length === 0) {
+    throw createHttpError(404, 'Produk tidak ditemukan');
   }
-};
+  const current = existingRows[0];
+
+  const nextName = name !== undefined ? name : current.name;
+  const nextCategory = category !== undefined ? category : current.category;
+  const nextPrice = price !== undefined ? Number(price) : Number(current.price);
+  const nextDescription = description !== undefined ? description : current.description || '';
+  const nextImage = image !== undefined ? image : current.image || '';
+  const nextAvailable =
+    isAvailable !== undefined ? (isAvailable !== false ? 1 : 0) : current.is_available;
+
+  await pool.query(
+    `UPDATE products
+     SET name = ?, category = ?, price = ?, description = ?, image = ?, is_available = ?
+     WHERE id = ?`,
+    [nextName, nextCategory, nextPrice, nextDescription, nextImage, nextAvailable, id]
+  );
+
+  return res.json({
+    success: true,
+    message: 'Produk berhasil diperbarui',
+    data: {
+      id: String(id),
+      name: nextName,
+      category: nextCategory,
+      price: nextPrice,
+      description: nextDescription,
+      image: nextImage,
+      isAvailable: nextAvailable === 1,
+    },
+  });
+});
 
 // 4. Toggle Status Ketersediaan Produk
-export const toggleProductStatus = async (req: Request, res: Response): Promise<any> => {
-  try {
-    const { id } = req.params;
-    await pool.query(
-      `UPDATE products SET is_available = CASE WHEN is_available = 1 THEN 0 ELSE 1 END WHERE id = ?`,
-      [id]
-    );
+export const toggleProductStatus = asyncHandler(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const [upd]: any = await pool.query(
+    `UPDATE products SET is_available = CASE WHEN is_available = 1 THEN 0 ELSE 1 END WHERE id = ?`,
+    [id]
+  );
 
-    const [updated]: any = await pool.query('SELECT is_available FROM products WHERE id = ?', [id]);
-    const isAvailable = updated.length > 0 && updated[0].is_available === 1;
-
-    return res.json({
-      success: true,
-      message: 'Status produk berhasil diubah',
-      isAvailable,
-    });
-  } catch (error: any) {
-    console.error('Error toggleProductStatus:', error);
-    return res.status(500).json({ message: 'Gagal mengubah status produk', error: error.message });
+  if (upd.affectedRows === 0) {
+    throw createHttpError(404, 'Produk tidak ditemukan');
   }
-};
+
+  const [updated]: any = await pool.query('SELECT is_available FROM products WHERE id = ?', [id]);
+  const isAvailable = updated.length > 0 && updated[0].is_available === 1;
+
+  return res.json({
+    success: true,
+    message: 'Status produk berhasil diubah',
+    isAvailable,
+    data: { id: String(id), isAvailable },
+  });
+});
 
 // 5. Hapus Produk
-export const deleteProduct = async (req: Request, res: Response): Promise<any> => {
-  try {
-    const { id } = req.params;
-    await pool.query('DELETE FROM products WHERE id = ?', [id]);
-    return res.json({
-      success: true,
-      message: 'Produk berhasil dihapus',
-    });
-  } catch (error: any) {
-    console.error('Error deleteProduct:', error);
-    return res.status(500).json({ message: 'Gagal menghapus produk', error: error.message });
+export const deleteProduct = asyncHandler(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const [result]: any = await pool.query('DELETE FROM products WHERE id = ?', [id]);
+  if (result.affectedRows === 0) {
+    throw createHttpError(404, 'Produk tidak ditemukan');
   }
-};
+
+  return res.json({
+    success: true,
+    message: 'Produk berhasil dihapus',
+  });
+});

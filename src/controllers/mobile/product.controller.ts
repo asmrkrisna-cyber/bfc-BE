@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import pool from '../../config/database';
 import { getUserFavoriteProductIds } from '../../services/favorite.service';
+import { resolvePublicImageUrl } from '../../utils/uploadUrl';
 
 /**
  * 1. Ambil Katalog Produk untuk Aplikasi Mobile
@@ -44,6 +45,7 @@ export const getMobileProducts = async (req: Request, res: Response): Promise<an
     const mapped = rows.map((p: any) => {
       const numId = Number(p.id);
       const isFav = favoriteIds.has(numId);
+      const resolvedImage = resolvePublicImageUrl(req, p.image);
       return {
         id: p.id.toString(),
         name: p.name,
@@ -52,7 +54,7 @@ export const getMobileProducts = async (req: Request, res: Response): Promise<an
         subcategory: p.subcategory || null,
         tag: p.tag || null,
         description: p.description || '',
-        image: p.image || '',
+        image: resolvedImage,
         isAvailable: p.is_available === 1 || p.is_available === true,
         is_available: p.is_available === 1 || p.is_available === true,
         isFavorite: isFav,

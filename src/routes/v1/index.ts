@@ -13,6 +13,7 @@ import favoriteRoutes from './favorite.routes';
 import userRoutes from './user.routes';
 import orderRoutes from './order.routes';
 import paymentRoutes from './payment.routes';
+import uploadRoutes from './upload.routes';
 
 const router = Router();
 
@@ -30,5 +31,6 @@ router.use('/cashiers', cashierRoutes);
 router.use('/mobile', mobileRoutes);
 router.use('/ai', aiRoutes);
 router.use('/points', pointRoutes);
+router.use('/upload', uploadRoutes);
 
 export default router;

@@ -14,14 +14,34 @@ export interface AuthRequest extends Request {
 }
 
 /**
- * Middleware untuk memverifikasi JWT Bearer Token pada route yang diproteksi.
+ * Mengekstrak Bearer JWT dari header Authorization atau HTTP-only cookie `token`.
+ */
+function extractStaffToken(req: Request): string | null {
+  const authHeader = req.headers['authorization'];
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) return token;
+  }
+
+  const cookieToken = (req as Request & { cookies?: Record<string, string> }).cookies?.token;
+  if (typeof cookieToken === 'string' && cookieToken.trim()) {
+    return cookieToken.trim();
+  }
+
+  return null;
+}
+
+/**
+ * Middleware untuk memverifikasi JWT Token (Bearer header atau httpOnly cookie) pada route terproteksi.
  */
 export const authenticateToken = (req: AuthRequest, res: Response, next: NextFunction): void => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
+  const token = extractStaffToken(req);
 
   if (!token) {
-    res.status(401).json({ message: 'Akses ditolak. Token otentikasi tidak ditemukan.' });
+    res.status(401).json({
+      success: false,
+      message: 'Akses ditolak. Token otentikasi tidak ditemukan.',
+    });
     return;
   }
 
@@ -29,9 +49,39 @@ export const authenticateToken = (req: AuthRequest, res: Response, next: NextFun
     const decoded = jwt.verify(token, JWT_SECRET) as AuthenticatedUser;
     req.user = decoded;
     next();
-  } catch (error) {
-    res.status(403).json({ message: 'Token tidak valid atau telah kedaluwarsa.', error });
-    return;
+  } catch {
+    res.status(401).json({
+      success: false,
+      message: 'Token tidak valid atau telah kedaluwarsa. Silakan login ulang.',
+    });
   }
 };
 
+/**
+ * Middleware Otorisasi berbasis Role (RBAC).
+ * Harus dipasang setelah `authenticateToken`.
+ */
+export const requireRole =
+  (...allowedRoles: string[]) =>
+  (req: AuthRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        message: 'Autentikasi diperlukan untuk mengakses fitur ini.',
+      });
+      return;
+    }
+
+    const userRole = String(req.user.role || '').trim().toLowerCase();
+    const normalizedAllowed = allowedRoles.map((r) => r.trim().toLowerCase());
+
+    if (!userRole || !normalizedAllowed.includes(userRole)) {
+      res.status(403).json({
+        success: false,
+        message: 'Akses ditolak. Peran akun Anda tidak memiliki izin untuk aksi ini.',
+      });
+      return;
+    }
+
+    next();
+  };

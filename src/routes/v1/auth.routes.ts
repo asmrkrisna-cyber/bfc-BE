@@ -9,11 +9,13 @@ import {
   getAuthMe,
 } from '../../controllers/mobile/auth.controller';
 import { customerAuth } from '../../middlewares/customerAuth.middleware';
+import { validateBody } from '../../middlewares/validate.middleware';
+import { posLoginSchema } from '../../schemas/pos.schema';
 
 const router = Router();
 
 // Admin / Kasir POS login
-router.post('/login', login);
+router.post('/login', validateBody(posLoginSchema), login);
 
 // Mobile Customer Auth endpoints (/api/v1/auth/*)
 router.post('/register', registerCustomer);

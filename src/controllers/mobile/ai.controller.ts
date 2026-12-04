@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import pool from '../../config/database';
+import { resolvePublicImageUrl } from '../../utils/uploadUrl';
 
 /**
  * Endpoint AI Barista Chatbot untuk Aplikasi Mobile
@@ -167,7 +168,7 @@ export const handleBaristaChat = async (req: Request, res: Response): Promise<an
         price: Math.round(Number(p.price)),
         category: p.category,
         description: p.description,
-        image: p.image || '',
+        image: resolvePublicImageUrl(req, p.image),
       }));
     }
 

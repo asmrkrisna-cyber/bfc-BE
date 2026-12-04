@@ -3,6 +3,7 @@ import pool from '../config/database';
 import { confirmCashOrderPoints, refundOrderPoints } from '../services/point.service';
 import { getActiveShiftRecord } from '../services/shift.service';
 import { syncPendingMidtransOrders } from '../services/midtrans.service';
+import { asyncHandler, createHttpError } from '../middlewares/error.middleware';
 
 function formatTimeAgo(dateInput: any): string {
   if (!dateInput) return 'Baru saja';
@@ -15,9 +16,8 @@ function formatTimeAgo(dateInput: any): string {
   return `${diffInHours} jam`;
 }
 
-// 1. Ambil Semua Pesanan Dapur Aktif
-export const getKitchenOrders = async (_req: Request, res: Response): Promise<any> => {
-  try {
+// 1. Ambil Semua Pesanan Dapur Aktif (Batch Query Anti N+1)
+export const getKitchenOrders = asyncHandler(async (_req: Request, res: Response) => {
     // Sinkronkan status pembayaran Midtrans yang masih pending agar order lunas langsung otomatis ke 'Diproses'
     await syncPendingMidtransOrders();
 
@@ -61,11 +61,16 @@ export const getKitchenOrders = async (_req: Request, res: Response): Promise<an
         moItems = trxItems || [];
       }
 
-      for (const item of moItems) {
+      if (moItems.length > 0) {
+        const bulkValues = moItems.map((item: any) => [
+          ins.insertId,
+          item.product_name,
+          item.quantity || 1,
+          item.options || 'Regular',
+        ]);
         await pool.query(
-          `INSERT INTO kitchen_order_items (kitchen_order_id, name, quantity, variant)
-           VALUES (?, ?, ?, ?)`,
-          [ins.insertId, item.product_name, item.quantity || 1, item.options || 'Regular']
+          `INSERT INTO kitchen_order_items (kitchen_order_id, name, quantity, variant) VALUES ?`,
+          [bulkValues]
         );
       }
     }
@@ -76,45 +81,50 @@ export const getKitchenOrders = async (_req: Request, res: Response): Promise<an
        ORDER BY id DESC`
     );
 
-    const ordersWithItems = await Promise.all(
-      orders.map(async (o: any) => {
-        const [items]: any = await pool.query(
-          'SELECT name, quantity as qty, variant FROM kitchen_order_items WHERE kitchen_order_id = ?',
-          [o.id]
-        );
+    const itemsByOrderId = new Map<number, any[]>();
+    if (orders.length > 0) {
+      const orderIds = orders.map((o: any) => o.id);
+      const [allItems]: any = await pool.query(
+        'SELECT kitchen_order_id, name, quantity as qty, variant FROM kitchen_order_items WHERE kitchen_order_id IN (?)',
+        [orderIds]
+      );
+      for (const item of allItems) {
+        const koId = Number(item.kitchen_order_id);
+        const list = itemsByOrderId.get(koId) || [];
+        list.push(item);
+        itemsByOrderId.set(koId, list);
+      }
+    }
 
-        const diffMinutes = Math.floor((new Date().getTime() - new Date(o.created_at).getTime()) / (1000 * 60));
+    const ordersWithItems = orders.map((o: any) => {
+      const items = itemsByOrderId.get(Number(o.id)) || [];
+      const diffMinutes = Math.floor((new Date().getTime() - new Date(o.created_at).getTime()) / (1000 * 60));
 
-        return {
-          id: o.order_number || `#BF-${o.id}`,
-          transactionId: o.transaction_id || o.order_number,
-          rawId: o.id,
-          customerName: o.customer_name,
-          source: o.source || 'Kasir',
-          isLiveApp: o.source === 'App BreakFree',
-          orderType: o.order_type || 'Dine-in',
-          tableNumber: o.table_number || '-',
-          paymentMethod: o.payment_method || 'Cash',
-          timeAgo: formatTimeAgo(o.created_at),
-          status: o.status,
-          isOverdue: diffMinutes > 15 && o.status !== 'Siap Diambil',
-          note: o.note || '',
-          cancelReason: o.cancel_reason || '',
-          items: items.map((i: any) => ({
-            name: i.name,
-            qty: Number(i.qty) || 1,
-            variant: i.variant || '',
-          })),
-        };
-      })
-    );
+      return {
+        id: o.order_number || `#BF-${o.id}`,
+        transactionId: o.transaction_id || o.order_number,
+        rawId: o.id,
+        customerName: o.customer_name,
+        source: o.source || 'Kasir',
+        isLiveApp: o.source === 'App BreakFree',
+        orderType: o.order_type || 'Dine-in',
+        tableNumber: o.table_number || '-',
+        paymentMethod: o.payment_method || 'Cash',
+        timeAgo: formatTimeAgo(o.created_at),
+        status: o.status,
+        isOverdue: diffMinutes > 15 && o.status !== 'Siap Diambil',
+        note: o.note || '',
+        cancelReason: o.cancel_reason || '',
+        items: items.map((i: any) => ({
+          name: i.name,
+          qty: Number(i.qty) || 1,
+          variant: i.variant || '',
+        })),
+      };
+    });
 
     return res.json(ordersWithItems);
-  } catch (error: any) {
-    console.error('Error getKitchenOrders:', error);
-    return res.status(500).json({ message: 'Gagal mengambil pesanan dapur', error: error.message });
-  }
-};
+});
 
 interface KitchenOrderTargetRow {
   id: number;
@@ -228,15 +238,14 @@ const cancelTransactionAndRefundPoints = async (
 
 // 2. Update Status Pesanan Dapur (Baru -> Diproses -> Siap Diambil -> Selesai -> Dibatalkan)
 // Otomatis menautkan shift aktif + nama kasir, mengubah status bayar Cash menjadi PAID, dan sinkron ke Mobile Live Tracking
-export const updateKitchenStatus = async (req: Request, res: Response): Promise<any> => {
-  try {
+export const updateKitchenStatus = asyncHandler(async (req: Request, res: Response) => {
     const rawId = decodeURIComponent(
       Array.isArray(req.params.id) ? req.params.id[0] : req.params.id
     ).trim();
     const { status, reason } = req.body;
 
     if (!status) {
-      return res.status(400).json({ message: 'Status wajib diisi' });
+      throw createHttpError(400, 'Status wajib diisi');
     }
 
     const activeShift = await getActiveShiftRecord();
@@ -310,15 +319,10 @@ export const updateKitchenStatus = async (req: Request, res: Response): Promise<
       success: true,
       message: `Status pesanan berhasil diubah menjadi ${status} dan disinkronkan ke mobile tracking.`,
     });
-  } catch (error: any) {
-    console.error('Error updateKitchenStatus:', error);
-    return res.status(500).json({ message: 'Gagal mengubah status dapur', error: error.message });
-  }
-};
+});
 
 // 3. Batalkan Pesanan Dapur dan Sinkronkan ke Transactions (CANCELLED) & Mobile Live Tracking
-export const cancelKitchenOrder = async (req: Request, res: Response): Promise<any> => {
-  try {
+export const cancelKitchenOrder = asyncHandler(async (req: Request, res: Response) => {
     const rawId = decodeURIComponent(
       Array.isArray(req.params.id) ? req.params.id[0] : req.params.id
     ).trim();
@@ -353,8 +357,4 @@ export const cancelKitchenOrder = async (req: Request, res: Response): Promise<a
       success: true,
       message: 'Pesanan dapur berhasil dibatalkan (CANCELLED), poin disesuaikan, dan disinkronkan ke mobile.',
     });
-  } catch (error: any) {
-    console.error('Error cancelKitchenOrder:', error);
-    return res.status(500).json({ message: 'Gagal membatalkan pesanan dapur', error: error.message });
-  }
-};
+});

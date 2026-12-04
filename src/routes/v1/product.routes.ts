@@ -7,14 +7,30 @@ import {
   deleteProduct,
 } from '../../controllers/product.controller';
 import { optionalCustomerAuth } from '../../middlewares/customerAuth.middleware';
+import { authenticateToken, requireRole } from '../../middlewares/auth.middleware';
+import { validateBody } from '../../middlewares/validate.middleware';
+import { createProductSchema, updateProductSchema } from '../../schemas/pos.schema';
 
 const router = Router();
+const STAFF_ROLES = ['admin', 'kasir', 'cashier', 'staff', 'manager', 'owner'];
 
 router.get('/', optionalCustomerAuth, getProducts);
-router.post('/', createProduct);
-router.put('/:id', updateProduct);
-router.patch('/:id/toggle', toggleProductStatus);
-router.patch('/:id/availability', toggleProductStatus);
-router.delete('/:id', deleteProduct);
+router.post(
+  '/',
+  authenticateToken,
+  requireRole(...STAFF_ROLES),
+  validateBody(createProductSchema),
+  createProduct
+);
+router.put(
+  '/:id',
+  authenticateToken,
+  requireRole(...STAFF_ROLES),
+  validateBody(updateProductSchema),
+  updateProduct
+);
+router.patch('/:id/toggle', authenticateToken, requireRole(...STAFF_ROLES), toggleProductStatus);
+router.patch('/:id/availability', authenticateToken, requireRole(...STAFF_ROLES), toggleProductStatus);
+router.delete('/:id', authenticateToken, requireRole(...STAFF_ROLES), deleteProduct);
 
 export default router;

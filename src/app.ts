@@ -1,16 +1,17 @@
 import express, { Application } from 'express';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
 import dotenv from 'dotenv';
 import v1Router from './routes/v1';
 import { httpLogger } from './utils/logger';
 import { securityHeaders, globalRateLimiter, authRateLimiter } from './middlewares/security.middleware';
-import { notFoundHandler, globalErrorHandler } from './middlewares/error.middleware';
+import { notFoundHandler, globalErrorHandler, createHttpError } from './middlewares/error.middleware';
 
 dotenv.config();
 
 const app: Application = express();
 
-// 0. Pengaturan Trust Proxy (Wajib aktif jika di belakang reverse proxy seperti Nginx / Docker / Cloudflare)
+// 0. Pengaturan Trust Proxy (Wajib aktif jika di belakang reverse proxy seperti Railway / Nginx / Cloudflare)
 app.set('trust proxy', 1);
 
 // 1. LOGGER (Pino-HTTP): Diletakkan pertama agar mencatat semua request dan menempelkan Request ID
@@ -19,8 +20,41 @@ app.use(httpLogger);
 // 2. HELMET: Dipasang sebelum routing untuk mengamankan 13 header HTTP & hapus X-Powered-By
 app.use(securityHeaders);
 
-// 3. CORS & BODY PARSERS
-app.use(cors());
+// 3. CORS ALLOWLIST & PARSERS
+const defaultAllowedOrigins = [
+  'https://breakfree-pos.up.railway.app',
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+];
+const extraAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+const allowedOriginSet = new Set([...defaultAllowedOrigins, ...extraAllowedOrigins]);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      const normalized = origin.trim().replace(/\/+$/, '');
+      if (
+        allowedOriginSet.has(normalized) ||
+        /^https:\/\/[a-z0-9-]+\.(up\.railway\.app|vercel\.app)$/i.test(normalized) ||
+        (process.env.NODE_ENV !== 'production' &&
+          /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/i.test(normalized))
+      ) {
+        callback(null, true);
+        return;
+      }
+      callback(createHttpError(403, 'Origin tidak diizinkan oleh kebijakan CORS.'));
+    },
+    credentials: true,
+  })
+);
+app.use(cookieParser());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
