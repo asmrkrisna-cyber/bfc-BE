@@ -42,13 +42,14 @@ export async function runUasStandardsMigration(): Promise<void> {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
-    // Pastikan kolom role tersedia dan panjang kolom password/pin muat menyimpan hash bcrypt (60 karakter)
+    // Pastikan kolom role tersedia dan panjang kolom password/pin/image muat menyimpan hash & URL upload
     const [userRoleCols]: any = await conn.query(`SHOW COLUMNS FROM users LIKE 'role'`);
     if (userRoleCols.length === 0) {
       await conn.query(`ALTER TABLE users ADD COLUMN role VARCHAR(50) NOT NULL DEFAULT 'admin'`);
     }
     await conn.query(`ALTER TABLE users MODIFY COLUMN password VARCHAR(255) NOT NULL`);
     await conn.query(`ALTER TABLE cashiers MODIFY COLUMN pin VARCHAR(100) NOT NULL`);
+    await conn.query(`ALTER TABLE products MODIFY COLUMN image VARCHAR(500) NULL DEFAULT ''`);
 
     // Upgrade password plaintext lama di users -> bcrypt hash
     const [users]: any = await conn.query(`SELECT id, password FROM users`);

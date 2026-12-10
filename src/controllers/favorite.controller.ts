@@ -3,6 +3,7 @@ import {
   getUserFavoritesService,
   toggleUserFavoriteService,
 } from '../services/favorite.service';
+import { resolvePublicImageUrl } from '../utils/uploadUrl';
 
 /**
  * GET /api/v1/favorites
@@ -18,7 +19,11 @@ export const getFavorites = async (req: Request, res: Response): Promise<any> =>
       });
     }
 
-    const favorites = await getUserFavoritesService(userId);
+    const rawFavorites = await getUserFavoritesService(userId);
+    const favorites = rawFavorites.map((item: any) => ({
+      ...item,
+      image: resolvePublicImageUrl(req, item.image),
+    }));
     return res.json({
       success: true,
       count: favorites.length,
