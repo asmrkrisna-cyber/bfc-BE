@@ -102,20 +102,23 @@ export const getProducts = asyncHandler(async (req: Request, res: Response) => {
 // 2. Tambah Produk Baru
 export const createProduct = asyncHandler(async (req: Request, res: Response) => {
   const { name, category, price, description, image } = req.body;
+  const resolvedCategory = category || 'Espresso Based';
+  const isShopeeFood = String(resolvedCategory).trim().toLowerCase() === 'shopeefood';
+  const resolvedImage = isShopeeFood ? '' : image || '';
 
   const [result]: any = await pool.query(
     `INSERT INTO products (name, category, price, description, image, is_available, created_at)
      VALUES (?, ?, ?, ?, ?, 1, NOW())`,
-    [name, category || 'Espresso Based', Number(price), description || '', image || '']
+    [name, resolvedCategory, Number(price), description || '', resolvedImage]
   );
 
   const product = {
     id: result.insertId.toString(),
     name,
-    category: category || 'Espresso Based',
+    category: resolvedCategory,
     price: Number(price),
     description: description || '',
-    image: image || '',
+    image: resolvedImage,
     isAvailable: true,
   };
 
@@ -142,7 +145,8 @@ export const updateProduct = asyncHandler(async (req: Request, res: Response) =>
   const nextCategory = category !== undefined ? category : current.category;
   const nextPrice = price !== undefined ? Number(price) : Number(current.price);
   const nextDescription = description !== undefined ? description : current.description || '';
-  const nextImage = image !== undefined ? image : current.image || '';
+  const isShopeeFood = String(nextCategory).trim().toLowerCase() === 'shopeefood';
+  const nextImage = isShopeeFood ? '' : image !== undefined ? image : current.image || '';
   const nextAvailable =
     isAvailable !== undefined ? (isAvailable !== false ? 1 : 0) : current.is_available;
 

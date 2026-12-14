@@ -158,7 +158,7 @@ export const handleBaristaChat = async (req: Request, res: Response): Promise<an
       const searchValues = productSearchTerms.map((term) => `%${term}%`);
 
       const [dbProducts]: any = await pool.query(
-        `SELECT * FROM products WHERE is_available = 1 AND (${placeholders}) LIMIT 4`,
+        `SELECT * FROM products WHERE is_available = 1 AND LOWER(COALESCE(category, '')) != 'shopeefood' AND LOWER(name) NOT LIKE 'sf %' AND (${placeholders}) LIMIT 4`,
         searchValues
       );
 

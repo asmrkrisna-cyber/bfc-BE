@@ -12,7 +12,8 @@ export const getMobileProducts = async (req: Request, res: Response): Promise<an
   try {
     const { category, subcategory, search, availableOnly } = req.query;
 
-    let query = 'SELECT * FROM products WHERE 1=1';
+    let query =
+      "SELECT * FROM products WHERE LOWER(COALESCE(category, '')) != 'shopeefood' AND LOWER(name) NOT LIKE 'sf %'";
     const params: any[] = [];
 
     if (availableOnly === 'true') {
@@ -85,32 +86,21 @@ export const getMobileCategories = async (_req: Request, res: Response): Promise
     const [categories]: any = await pool.query(
       `SELECT category, COUNT(*) as count 
        FROM products 
-       WHERE is_available = 1 
-       GROUP BY category`
+       WHERE is_available = 1
+         AND LOWER(COALESCE(category, '')) != 'shopeefood'
+         AND LOWER(name) NOT LIKE 'sf %'
+       GROUP BY category
+       ORDER BY MIN(id) ASC`
     );
 
-    const defaultHierarchy = [
-      {
-        name: 'Kopi',
-        subcategories: ['Semua', 'Hot Coffee', 'Ice Coffee', 'Ice Cube'],
-      },
-      {
-        name: 'Non-Kopi',
-        subcategories: ['Semua', 'Coklat', 'Teh & Buah', 'Signature'],
-      },
-      {
-        name: 'Makanan',
-        subcategories: ['Semua', 'Goreng', 'Nyemek', 'Paket'],
-      },
-      {
-        name: 'Snack',
-        subcategories: ['Semua'],
-      },
-    ];
+    const orderedCategories = categories.map((row: any) => ({
+      name: row.category,
+      count: Number(row.count) || 0,
+    }));
 
     return res.json({
       success: true,
-      categories: defaultHierarchy,
+      categories: orderedCategories,
       summary: categories,
     });
   } catch (error: any) {

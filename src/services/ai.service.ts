@@ -33,7 +33,9 @@ export const getActiveProducts = async (): Promise<ProductItem[]> => {
   const [rows]: any = await pool.query(
     `SELECT id, name, category, subcategory, price, description, image, tag, is_available 
      FROM products 
-     WHERE is_available = 1 
+     WHERE is_available = 1
+       AND LOWER(COALESCE(category, '')) != 'shopeefood'
+       AND LOWER(name) NOT LIKE 'sf %'
      ORDER BY id ASC`
   );
 
@@ -62,6 +64,8 @@ export const getBaristaRecommendations = async (): Promise<ProductItem[]> => {
        FROM products p
        LEFT JOIN transaction_items ti ON LOWER(TRIM(ti.product_name)) = LOWER(TRIM(p.name))
        WHERE p.is_available = 1
+         AND LOWER(COALESCE(p.category, '')) != 'shopeefood'
+         AND LOWER(p.name) NOT LIKE 'sf %'
        GROUP BY p.id
        ORDER BY total_sold DESC, p.id ASC
        LIMIT 5`
@@ -87,7 +91,9 @@ export const getBaristaRecommendations = async (): Promise<ProductItem[]> => {
     const [fallbackRows]: any = await pool.query(
       `SELECT id, name, category, subcategory, price, description, image, tag, is_available 
        FROM products 
-       WHERE is_available = 1 
+       WHERE is_available = 1
+         AND LOWER(COALESCE(category, '')) != 'shopeefood'
+         AND LOWER(name) NOT LIKE 'sf %'
        ORDER BY id ASC 
        LIMIT 5`
     );
