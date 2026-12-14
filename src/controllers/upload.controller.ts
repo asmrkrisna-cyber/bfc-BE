@@ -3,6 +3,11 @@ import { Request, Response } from 'express';
 import multer from 'multer';
 import pool from '../config/database';
 import { asyncHandler, createHttpError } from '../middlewares/error.middleware';
+import {
+  isCloudStorageConfigured,
+  uploadImageToCloudStorage,
+} from '../services/storage.service';
+import { logger } from '../utils/logger';
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_UPLOAD_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
@@ -59,6 +64,33 @@ export const uploadProductImage = asyncHandler(async (req: Request, res: Respons
   const imageId = crypto.randomUUID();
   const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 180);
 
+  if (isCloudStorageConfigured()) {
+    try {
+      const uploaded = await uploadImageToCloudStorage({
+        buffer: file.buffer,
+        publicId: imageId,
+      });
+
+      return res.status(201).json({
+        success: true,
+        message: 'Gambar berhasil diunggah ke Cloud Storage.',
+        data: {
+          id: uploaded.publicId,
+          url: uploaded.url,
+          mimeType: file.mimetype,
+          size: file.size,
+          provider: uploaded.provider,
+        },
+      });
+    } catch (err) {
+      logger.error({ err }, 'Gagal mengunggah gambar ke Cloudinary');
+      throw createHttpError(
+        502,
+        'Gagal mengunggah gambar ke Cloud Storage. Periksa konfigurasi Cloudinary.'
+      );
+    }
+  }
+
   await pool.query(
     `INSERT INTO uploaded_images (id, original_name, mime_type, size_bytes, data, created_at)
      VALUES (?, ?, ?, ?, ?, NOW())`,
@@ -73,6 +105,7 @@ export const uploadProductImage = asyncHandler(async (req: Request, res: Respons
       url: `/api/v1/upload/${imageId}`,
       mimeType: file.mimetype,
       size: file.size,
+      provider: 'mysql-blob',
     },
   });
 });

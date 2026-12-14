@@ -1,6 +1,7 @@
 import app from './app';
 import pool from './config/database';
 import { logger } from './utils/logger';
+import { isCloudStorageConfigured } from './services/storage.service';
 import { runPointsMigration } from './scripts/migratePoints';
 import { runSyncMigration } from './scripts/migrateSyncPosMobile';
 import { runFullIntegrationMigration } from './scripts/migrateFullIntegration';
@@ -27,7 +28,10 @@ async function startServer() {
     }
 
     app.listen(PORT, () => {
-      logger.info(`Server is running securely on http://localhost:${PORT}`);
+      logger.info(
+        { imageStorage: isCloudStorageConfigured() ? 'cloudinary' : 'mysql-blob' },
+        `Server is running securely on http://localhost:${PORT}`
+      );
     });
   } catch (error) {
     logger.error({ err: error }, 'Failed to start server due to database connection error');
