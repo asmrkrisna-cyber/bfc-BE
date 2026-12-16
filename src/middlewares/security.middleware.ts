@@ -7,6 +7,7 @@ import helmet from 'helmet';
  * Memasang 13 header keamanan HTTP otomatis, mengaktifkan HSTS,
  * dan menghilangkan header X-Powered-By.
  */
+// Pasang security HTTP headers via Helmet (HSTS, anti MIME sniffing, hapus X-Powered-By)
 export const securityHeaders = helmet({
   contentSecurityPolicy: false, // Non-aktifkan CSP strict untuk REST API JSON
   crossOriginResourcePolicy: { policy: 'cross-origin' },
@@ -48,6 +49,7 @@ export const authRateLimiter = rateLimit({
  * 4. Rate Limiter Khusus Endpoint AI (Per User / Per IP)
  * Melindungi kuota token Gemini API dari spam chat.
  */
+// Rate limiter khusus chat AI: maksimal 60 pesan/15 menit per customer ID atau IP
 export const aiRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 menit
   max: 60, // Maksimal 60 chat AI per user / IP setiap 15 menit

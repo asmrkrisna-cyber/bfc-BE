@@ -51,6 +51,7 @@ export const notFoundHandler = (req: Request, res: Response): void => {
  * 2. Terminal Global Error Handler (Wajib 4 Argumen: err, req, res, next)
  * Bertindak sebagai 'Pintu Darurat' agar pengunjung tidak melihat isi dapur (stack trace).
  */
+// Error handler terpusat (4 argumen wajib): log detail error di server tapi sembunyikan stack trace di production
 export const globalErrorHandler = (
   err: AppError & { code?: string },
   req: Request,

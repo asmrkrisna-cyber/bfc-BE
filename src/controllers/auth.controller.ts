@@ -25,6 +25,7 @@ export const login = asyncHandler(async (req: Request, res: Response): Promise<R
   }
 
   const user = rows[0];
+  // Cocokkan password input dengan hash bcrypt yang tersimpan di database
   const isMatch = await verifyStoredPassword(String(password), user.password);
 
   if (!isMatch) {
@@ -38,6 +39,7 @@ export const login = asyncHandler(async (req: Request, res: Response): Promise<R
   }
 
   const role = (user.role && String(user.role).trim()) || 'admin';
+  // Terbitkan JWT bertanda tangan JWT_SECRET berisi id, username, dan role (berlaku 1 hari)
   const token = jwt.sign(
     { id: user.id, username: user.username, role },
     JWT_SECRET,

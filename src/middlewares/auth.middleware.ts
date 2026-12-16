@@ -9,6 +9,7 @@ export interface AuthenticatedUser {
   role?: string;
 }
 
+// Augmentasi tipe Request Express supaya req.user bisa dipakai dengan type-safe setelah autentikasi staf
 export interface AuthRequest extends Request {
   user?: AuthenticatedUser;
 }
@@ -34,6 +35,7 @@ function extractStaffToken(req: Request): string | null {
 /**
  * Middleware untuk memverifikasi JWT Token (Bearer header atau httpOnly cookie) pada route terproteksi.
  */
+// Middleware autentikasi: verifikasi JWT dari Bearer header atau httpOnly cookie lalu tempel payload ke req.user
 export const authenticateToken = (req: AuthRequest, res: Response, next: NextFunction): void => {
   const token = extractStaffToken(req);
 
@@ -61,6 +63,7 @@ export const authenticateToken = (req: AuthRequest, res: Response, next: NextFun
  * Middleware Otorisasi berbasis Role (RBAC).
  * Harus dipasang setelah `authenticateToken`.
  */
+// Middleware otorisasi RBAC: cek role req.user sesuai allowedRoles, tolak 403 kalau tidak berhak
 export const requireRole =
   (...allowedRoles: string[]) =>
   (req: AuthRequest, res: Response, next: NextFunction): void => {

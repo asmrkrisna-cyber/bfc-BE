@@ -9,6 +9,7 @@ import { notFoundHandler, globalErrorHandler, createHttpError } from './middlewa
 
 dotenv.config();
 
+// Pipeline Express: trust proxy -> Pino logger -> security headers/CORS -> parser -> routes -> 404 -> error handler
 const app: Application = express();
 
 // 0. Pengaturan Trust Proxy (Wajib aktif jika di belakang reverse proxy seperti Railway / Nginx / Cloudflare)
@@ -32,6 +33,7 @@ const extraAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
   .filter(Boolean);
 const allowedOriginSet = new Set([...defaultAllowedOrigins, ...extraAllowedOrigins]);
 
+// Validasi origin CORS: hanya izinkan frontend resmi, deploy Railway/Vercel, dan localhost/LAN saat dev
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -74,6 +76,7 @@ app.get('/', (req, res) => {
   });
 });
 
+// Titik masuk seluruh route modular API v1 setelah melewati middleware keamanan & JSON parser
 app.use('/api/v1', v1Router);
 
 // 6. 404 NOT FOUND HANDLER: Untuk endpoint yang tidak terdaftar

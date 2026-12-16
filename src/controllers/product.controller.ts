@@ -48,6 +48,7 @@ export const getProducts = asyncHandler(async (req: Request, res: Response) => {
     const limitNum = Math.min(100, Math.max(1, Number(limit) || 12));
     const offset = (pageNum - 1) * limitNum;
 
+    // Hitung total baris secara async dari MySQL pool dengan parameterized query (?) anti SQL injection
     const [countRows]: any = await pool.query(
       `SELECT COUNT(*) AS total FROM products${whereClause}`,
       params

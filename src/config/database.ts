@@ -55,6 +55,7 @@ function resolveDbConfig(): PoolOptions {
   };
 }
 
+// Buat connection pool MySQL (maks 10 koneksi) supaya koneksi dipakai ulang secara efisien antar request
 const pool = mysql.createPool(resolveDbConfig());
 
 export default pool;

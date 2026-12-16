@@ -15,6 +15,7 @@ import orderRoutes from './order.routes';
 import paymentRoutes from './payment.routes';
 import uploadRoutes from './upload.routes';
 
+// Router induk v1: gabungkan route per modul (auth, products, upload, ai, dll.) agar app.ts tetap bersih
 const router = Router();
 
 router.use('/auth', authRoutes);

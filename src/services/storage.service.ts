@@ -70,6 +70,7 @@ export async function uploadImageToCloudStorage(params: {
     secure: true,
   });
 
+  // Upload stream buffer gambar ke Cloudinary CDN untuk mendapat URL HTTPS publik
   const result = await new Promise<UploadApiResponse>((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {

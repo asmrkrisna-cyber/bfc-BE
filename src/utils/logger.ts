@@ -9,6 +9,7 @@ const isProduction = process.env.NODE_ENV === 'production';
  * 1. Konfigurasi Pino Logger dengan Fitur Sensor (Redaction) Data Sensitif
  * Sesuai Dokumen: Password, token, cookie, header Authorization tidak boleh dicatat.
  */
+// Pino logger dengan redact otomatis supaya password, PIN, token, & authorization header tidak bocor ke log
 export const logger = pino({
   level: process.env.LOG_LEVEL || (isProduction ? 'info' : 'debug'),
   redact: {
@@ -44,6 +45,7 @@ export const logger = pino({
  */
 export const httpLogger = pinoHttp({
   logger,
+  // Generate Request ID unik per permintaan dan tempel ke response header X-Request-Id untuk tracing
   genReqId: (req: Request, res: Response): string => {
     const existingId = req.headers['x-request-id'] as string;
     const reqId = existingId || crypto.randomUUID();

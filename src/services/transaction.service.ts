@@ -43,6 +43,7 @@ export async function createTransactionService(params: CreateTransactionParams):
   transactionId: string;
   points: PointsResult;
 }> {
+  // Pinjam 1 koneksi dari pool untuk transaksi SQL atomik (beginTransaction -> commit / rollback)
   const connection = await pool.getConnection();
 
   try {
@@ -247,6 +248,7 @@ export async function voidTransactionService(
   rawTransactionId: string,
   reason?: string
 ): Promise<{ success: boolean; message: string }> {
+  // Pinjam 1 koneksi dari pool untuk transaksi SQL atomik (beginTransaction -> commit / rollback)
   const connection = await pool.getConnection();
 
   try {

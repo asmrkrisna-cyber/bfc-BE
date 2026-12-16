@@ -4,6 +4,7 @@ import { z } from 'zod';
 /**
  * Middleware validasi schema Zod untuk request body pada Express.
  */
+// Middleware validasi body request memakai skema Zod sebelum masuk ke controller (tolak 400 bila tidak sesuai)
 export const validateBody =
   <T extends z.ZodTypeAny>(schema: T) =>
   (req: Request, res: Response, next: NextFunction): void => {

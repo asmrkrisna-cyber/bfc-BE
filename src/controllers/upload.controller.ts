@@ -37,6 +37,7 @@ function hasValidImageMagicBytes(buffer: Buffer, mimeType: string): boolean {
   return false;
 }
 
+// Middleware Multer: tahan file gambar sementara di memory buffer (maks 2 MB) dan filter tipe JPG/PNG/WebP
 export const uploadImageMiddleware = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -64,6 +65,7 @@ export const uploadProductImage = asyncHandler(async (req: Request, res: Respons
   const imageId = crypto.randomUUID();
   const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 180);
 
+  // Simpan ke Cloudinary sebagai cloud storage utama (alternatif Vercel Blob/S3); fallback ke MySQL BLOB jika belum diset
   if (isCloudStorageConfigured()) {
     try {
       const uploaded = await uploadImageToCloudStorage({

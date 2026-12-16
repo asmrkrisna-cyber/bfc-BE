@@ -14,6 +14,7 @@ import { createProductSchema, updateProductSchema } from '../../schemas/pos.sche
 const router = Router();
 const STAFF_ROLES = ['admin', 'kasir', 'cashier', 'staff', 'manager', 'owner'];
 
+// Modular route produk: tiap endpoint memasang auth/role & validasi Zod sebelum lanjut ke controller
 router.get('/', optionalCustomerAuth, getProducts);
 router.post(
   '/',

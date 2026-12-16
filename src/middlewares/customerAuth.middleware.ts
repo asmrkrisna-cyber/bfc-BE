@@ -10,6 +10,7 @@ export interface CustomerPayload {
   role?: string;
 }
 
+// Augmentasi global namespace Express.Request agar properti req.customer dikenali TypeScript di seluruh file
 declare global {
   namespace Express {
     interface Request {
