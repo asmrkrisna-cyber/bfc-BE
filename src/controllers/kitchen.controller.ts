@@ -75,9 +75,11 @@ export const getKitchenOrders = asyncHandler(async (_req: Request, res: Response
       }
     }
 
+    // Live Tracking khusus menampilkan pesanan aktif dari aplikasi mobile ('App BreakFree'), bukan order kasir POS
     const [orders]: any = await pool.query(
       `SELECT * FROM kitchen_orders 
        WHERE status NOT IN ('Selesai', 'Dibatalkan') 
+         AND LOWER(COALESCE(source, '')) = 'app breakfree'
        ORDER BY id DESC`
     );
 
@@ -134,16 +136,18 @@ interface KitchenOrderTargetRow {
 }
 
 const findTargetKitchenOrder = async (rawId: string): Promise<KitchenOrderTargetRow | null> => {
+  const mobileSourceFilter = "LOWER(COALESCE(source, '')) = 'app breakfree'";
+
   if (/^\d+$/.test(rawId)) {
     const [byIdRows]: any = await pool.query(
-      'SELECT id, order_number, transaction_id, payment_method FROM kitchen_orders WHERE id = ? LIMIT 1',
+      `SELECT id, order_number, transaction_id, payment_method FROM kitchen_orders WHERE id = ? AND ${mobileSourceFilter} LIMIT 1`,
       [Number(rawId)]
     );
     if (byIdRows?.length) return byIdRows[0];
   }
 
   const [byTxRows]: any = await pool.query(
-    'SELECT id, order_number, transaction_id, payment_method FROM kitchen_orders WHERE transaction_id = ? ORDER BY id DESC LIMIT 1',
+    `SELECT id, order_number, transaction_id, payment_method FROM kitchen_orders WHERE transaction_id = ? AND ${mobileSourceFilter} ORDER BY id DESC LIMIT 1`,
     [rawId]
   );
   if (byTxRows?.length) return byTxRows[0];
@@ -152,6 +156,7 @@ const findTargetKitchenOrder = async (rawId: string): Promise<KitchenOrderTarget
     `SELECT id, order_number, transaction_id, payment_method
      FROM kitchen_orders
      WHERE order_number = ?
+       AND ${mobileSourceFilter}
      ORDER BY (status NOT IN ('Selesai', 'Dibatalkan')) DESC, id DESC
      LIMIT 1`,
     [rawId]

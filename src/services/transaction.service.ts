@@ -191,30 +191,7 @@ export async function createTransactionService(params: CreateTransactionParams):
       }
     }
 
-    // Teruskan ke antrian Kitchen Live Tracking
-    try {
-      const orderSuffix = transactionId ? transactionId.replace(/[^0-9]/g, '').slice(-4) : '';
-      const orderNumber = `#BF-${orderSuffix || Math.floor(1000 + Math.random() * 9000)}`;
-      const kitchenOrderType = tableNumber && tableNumber !== '-' ? 'Dine-in' : 'Takeaway';
-
-      const [kResult]: any = await connection.query(
-        `INSERT INTO kitchen_orders 
-        (order_number, transaction_id, customer_name, source, order_type, table_number, payment_method, status, created_at)
-        VALUES (?, ?, ?, 'Kasir', ?, ?, ?, 'Baru', NOW())`,
-        [orderNumber, transactionId, customerName, kitchenOrderType, tableNumber, paymentMethod]
-      );
-
-      const kitchenOrderId = kResult.insertId;
-      for (const item of items) {
-        await connection.query(
-          `INSERT INTO kitchen_order_items (kitchen_order_id, name, quantity, variant)
-           VALUES (?, ?, ?, ?)`,
-          [kitchenOrderId, item.name || item.product_name, item.quantity || 1, item.note || '']
-        );
-      }
-    } catch (kitchenErr) {
-      console.warn('Gagal meneruskan ke antrian dapur (non-blocking):', kitchenErr);
-    }
+    // Input order dari POS kasir hanya dicatat ke transactions & transaction_items (Live Tracking khusus pesanan Mobile App)
 
     await connection.commit();
 
@@ -351,9 +328,9 @@ export async function voidTransactionService(
       [cancelReason, cancelReason, shiftId, cashierName, txId]
     );
 
-    // 5. Sinkronisasi status batal ke kitchen_orders & mobile_orders
+    // 5. Sinkronisasi status batal ke kitchen_orders (khusus order App BreakFree) & mobile_orders
     await connection.query(
-      'UPDATE kitchen_orders SET status = "Dibatalkan", cancel_reason = ? WHERE transaction_id = ? OR order_number = ?',
+      "UPDATE kitchen_orders SET status = 'Dibatalkan', cancel_reason = ? WHERE (transaction_id = ? OR order_number = ?) AND LOWER(COALESCE(source, '')) = 'app breakfree'",
       [cancelReason, txId, tx.order_number || txId]
     ).catch(() => {});
 
